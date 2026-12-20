@@ -16,13 +16,11 @@
     textMode: "dialogue", // 'dialogue' | 'original'
     autoplayTimer: null,
     // Match game runtime
+    matchSetIdx: 0,
     matchLeftSel: null,
     matchRightSel: null,
     matchSolved: new Set(),
     matchRightOrder: [],
-    matchStart: null,
-    matchElapsed: 0,
-    matchClock: null,
     // Sentence builder runtime
     sbPlaced: {}, // idx -> array of token indices
     // Order paragraph runtime
@@ -50,7 +48,54 @@
     updateGlobalCounters();
   }
 
-  // ---- Chinese Speech Synthesis (Web Speech API) ----
+  // ---- Real Pre-Generated AI MP3 Player + Sound Effects (100% Reliable) ----
+  let activeAudio = null;
+  let audioCtx = null;
+
+  function getAudioCtx() {
+    if (!audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) audioCtx = new Ctx();
+    }
+    if (audioCtx && audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  window.playSfx = function (type) {
+    try {
+      const ctx = getAudioCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const playTone = (freq, start, dur, wave = "sine", gainVal = 0.16) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = wave;
+        osc.frequency.setValueAtTime(freq, now + start);
+        g.gain.setValueAtTime(0.001, now + start);
+        g.gain.exponentialRampToValueAtTime(gainVal, now + start + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.001, now + start + dur);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now + start);
+        osc.stop(now + start + dur + 0.02);
+      };
+      if (type === "correct") {
+        playTone(587.33, 0, 0.12, "triangle", 0.18);   // D5
+        playTone(880.0, 0.09, 0.22, "triangle", 0.2); // A5
+      } else if (type === "wrong") {
+        playTone(220.0, 0, 0.12, "sawtooth", 0.11);
+        playTone(174.6, 0.11, 0.18, "sawtooth", 0.11);
+      } else if (type === "win") {
+        playTone(523.25, 0, 0.12, "triangle", 0.18);
+        playTone(659.25, 0.11, 0.12, "triangle", 0.18);
+        playTone(783.99, 0.22, 0.14, "triangle", 0.2);
+        playTone(1046.5, 0.34, 0.32, "triangle", 0.22);
+      }
+    } catch (e) {}
+  };
+
   let zhVoice = null;
   function pickVoice() {
     if (!("speechSynthesis" in window)) return;
@@ -66,24 +111,55 @@
     window.speechSynthesis.onvoiceschanged = pickVoice;
   }
 
-  window.speakCN = function (text, rate = 0.92, onEnd = null) {
+  window.speakCN = function (text, rate = 1.0, onEnd = null) {
+    stopSpeak();
+    const clean = String(text || "").trim();
+    const map = window.HAN_NGU_5_AUDIO_MAP || {};
+    const mp3Url = map[clean];
+    if (mp3Url) {
+      const audio = new Audio(mp3Url);
+      activeAudio = audio;
+      if (rate && rate !== 1.0) audio.playbackRate = Math.max(0.7, Math.min(1.4, rate));
+      if (onEnd) {
+        audio.onended = () => {
+          if (activeAudio === audio) activeAudio = null;
+          onEnd();
+        };
+      }
+      audio.onerror = () => {
+        fallbackTTS(clean, rate, onEnd);
+      };
+      audio.play().catch(() => fallbackTTS(clean, rate, onEnd));
+      return;
+    }
+    fallbackTTS(clean, rate, onEnd);
+  };
+
+  function fallbackTTS(text, rate, onEnd) {
     if (!("speechSynthesis" in window)) {
-      alert("Trình duyệt không hỗ trợ đọc âm thanh tự động.");
+      if (onEnd) onEnd();
       return;
     }
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = "zh-CN";
     if (zhVoice) u.voice = zhVoice;
-    u.rate = rate;
+    u.rate = rate || 0.92;
     if (onEnd) u.onend = onEnd;
     window.speechSynthesis.speak(u);
-  };
+  }
 
   window.stopSpeak = function () {
     if (state.autoplayTimer) {
       clearTimeout(state.autoplayTimer);
       state.autoplayTimer = null;
+    }
+    if (activeAudio) {
+      try {
+        activeAudio.pause();
+        activeAudio.currentTime = 0;
+      } catch (e) {}
+      activeAudio = null;
     }
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
   };
@@ -366,16 +442,21 @@
       totalShown += filtered.length;
       if (!filtered.length) return "";
       return `
-        <div class="vocab-group-head">
-          <div class="sec-heading" style="margin:0"><span class="sec-diamond"></span> ${escHtml(g.title)}</div>
-          <img class="vocab-group-thumb" src="${g.thumb}" alt="" />
+        <div class="vocab-group-banner" style="border-top:4px solid ${g.themeColor || "var(--royal)"}">
+          <img src="${g.banner || g.thumb}" alt="${escHtml(g.title)}" />
+          <div class="vocab-group-banner-body">
+            <div class="vocab-group-banner-title">${escHtml(g.title)}</div>
+            <div class="vocab-group-banner-desc">${escHtml(g.desc || "")}</div>
+          </div>
         </div>
         <div class="vocab-list">
           ${filtered.map(w => `
             <div class="vocab-row">
               <button class="spk-btn" title="Nghe từ vựng" onclick="speakCN('${escJs(w.hanzi)}')">🔊</button>
               <div class="vocab-word-box">
-                <div class="vocab-icon">${w.icon}</div>
+                ${w.img
+                  ? `<img class="vocab-thumb" src="${w.img}" alt="${escHtml(w.hanzi)}" onclick="speakCN('${escJs(w.hanzi)}')" />`
+                  : `<div class="vocab-icon-big" onclick="speakCN('${escJs(w.hanzi)}')">${w.icon}</div>`}
                 <div>
                   <div class="vocab-hanzi" onclick="speakCN('${escJs(w.hanzi)}')">${escHtml(w.hanzi)}</div>
                   <div class="vocab-py">${escHtml(w.py)}</div>
@@ -474,18 +555,21 @@
         <div class="fc-scene" onclick="fcFlip()">
           <div class="fc-card ${state.fcFlipped ? "flipped" : ""}">
             <div class="fc-face">
-              <div style="font-size:38px">${w.icon}</div>
-              <div class="fc-hanzi">${escHtml(w.hanzi)}</div>
-              <div class="muted" style="font-size:13px">${escHtml(w.pos)} ${isKnown ? " · ✅ Đã thuộc" : ""}</div>
+              ${w.img
+                ? `<img src="${w.img}" alt="${escHtml(w.hanzi)}" style="width:150px;height:105px;object-fit:cover;border-radius:14px;border:2px solid var(--border);margin-bottom:6px" />`
+                : `<div style="font-size:48px">${w.icon}</div>`}
+              <div class="fc-hanzi" style="font-size:46px;margin:4px 0">${escHtml(w.hanzi)}</div>
+              <div class="muted" style="font-size:13.5px">${escHtml(w.pos)} ${isKnown ? " · ✅ Đã thuộc" : ""}</div>
               <button class="btn-outline mt-12" onclick="event.stopPropagation(); speakCN('${escJs(w.hanzi)}')">🔊 Nghe phát âm</button>
             </div>
             <div class="fc-face fc-back">
-              <div style="font-size:28px;font-weight:800;color:var(--navy-dark)">${escHtml(w.hanzi)} <span style="font-size:18px;color:var(--royal);font-weight:600">${escHtml(w.py)}</span></div>
-              <div style="font-size:18px;font-weight:800;color:var(--red);margin:8px 0 4px">${escHtml(w.vi)}</div>
-              <div class="muted" style="font-size:13px">Hán Việt: <em>${escHtml(w.hv)}</em> · Cụm: <strong>${escHtml(w.coll)}</strong></div>
-              <div class="card mt-12" style="width:100%;text-align:left;padding:11px 14px;margin-bottom:0;background:#FFF">
-                <div style="font-weight:700;color:var(--navy-dark)">${escHtml(w.exCn)}</div>
-                <div class="muted" style="font-size:12.5px">${escHtml(w.exVi)}</div>
+              <div style="font-size:28px;font-weight:800;color:var(--navy-dark)">${escHtml(w.hanzi)} <span style="font-size:19px;color:var(--royal);font-weight:600">${escHtml(w.py)}</span></div>
+              <div style="font-size:19px;font-weight:800;color:var(--red);margin:6px 0 4px">${escHtml(w.vi)}</div>
+              <div class="muted" style="font-size:13.5px">Hán Việt: <em>${escHtml(w.hv)}</em></div>
+              <span class="vocab-coll" style="margin-top:6px">Cụm: ${escHtml(w.coll)}</span>
+              <div class="card mt-12" style="width:100%;text-align:left;padding:10px 14px;margin-bottom:0;background:#FFF">
+                <div style="font-weight:700;font-size:16px;color:var(--navy-dark)">${escHtml(w.exCn)}</div>
+                <div class="muted" style="font-size:13.5px">${escHtml(w.exVi)}</div>
               </div>
               <button class="btn-outline mt-12" onclick="event.stopPropagation(); speakCN('${escJs(w.exCn)}')">🔊 Nghe câu ví dụ</button>
             </div>
@@ -522,17 +606,26 @@
   };
 
   // =========================================================================
-  // TAB 3: TRÒ CHƠI TỪ VỰNG & LUYỆN DỊCH (INTERMEDIATE HSK 4)
+  // TAB 3: TRÒ CHƠI TỪ VỰNG & LUYỆN DỊCH
   // =========================================================================
-  function initMatchGame() {
-    const pairs = getLesson().games.collocations;
+  function getCurrentMatchSet() {
+    const sets = getLesson().games.matchSets;
+    return sets[state.matchSetIdx] || sets[0];
+  }
+
+  function initMatchGame(setIdx) {
+    if (typeof setIdx === "number") state.matchSetIdx = setIdx;
+    const pairs = getCurrentMatchSet().pairs;
     state.matchSolved = new Set();
     state.matchLeftSel = null;
     state.matchRightSel = null;
     state.matchRightOrder = [...pairs].sort(() => Math.random() - 0.5);
-    state.matchStart = Date.now();
-    state.matchElapsed = 0;
   }
+
+  window.selectMatchSet = function (idx) {
+    initMatchGame(idx);
+    renderApp();
+  };
 
   window.setGameTab = function (gt) {
     state.gameTab = gt;
@@ -542,8 +635,8 @@
 
   function renderGamesTab(lesson) {
     const gTabs = [
-      { id: "match", label: "🎮 1. Ghép Collocation" },
-      { id: "nuance", label: "🎯 2. Săn bẫy Ngữ nghĩa (HSK 4)" },
+      { id: "match", label: "🎮 1. Ghép từ nhớ nghĩa (Có âm thanh)" },
+      { id: "nuance", label: "🎯 2. Thử thách đa dạng Bài 3 (10 câu)" },
       { id: "builder", label: "🧩 3. Sắp xếp thành câu" },
       { id: "translate", label: "⚔️ 4. Đấu trường Dịch Việt → Trung" }
     ];
@@ -551,23 +644,33 @@
     let inner = "";
     if (state.gameTab === "match") {
       if (!state.matchRightOrder.length) initMatchGame();
-      const pairs = lesson.games.collocations;
+      const curSet = getCurrentMatchSet();
+      const pairs = curSet.pairs;
       const done = state.matchSolved.size === pairs.length;
       inner = `
         <div class="card">
           <div class="flex-between">
             <div>
-              <h3 style="color:var(--navy-dark)">🎮 Ghép cặp Collocation 4 mùa siêu tốc</h3>
-              <p class="muted" style="font-size:13.5px">Bấm 1 thẻ ở Cột trái rồi bấm thẻ tương ứng ở Cột phải để ghép thành cụm từ chuẩn tiếng Trung.</p>
+              <h3 style="color:var(--navy-dark)">🎮 Trò chơi Ghép từ nhanh — Nhớ nghĩa từ mới Bài 3</h3>
+              <p class="muted" style="font-size:13.5px">Bấm 1 thẻ tiếng Trung (trái) rồi ghép với nghĩa/vế tương ứng (phải). Có âm thanh vui nhộn khi ghép Đúng / Sai và đọc phát âm chuẩn!</p>
             </div>
             <div style="display:flex;gap:8px;align-items:center">
               <span style="font-weight:800;color:var(--green)">Đã ghép: ${state.matchSolved.size}/${pairs.length}</span>
               <button class="btn-outline" onclick="resetMatchGame()">🔄 Chơi lại</button>
             </div>
           </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+            ${lesson.games.matchSets.map((ms, idx) => `
+              <button class="btn-outline" style="${state.matchSetIdx === idx ? "background:var(--royal);color:#FFF;border-color:var(--royal)" : ""}"
+                      onclick="selectMatchSet(${idx})">${escHtml(ms.title)}</button>
+            `).join("")}
+          </div>
+
           ${done ? `<div class="explain-box mt-12" style="background:var(--green-soft);border-color:var(--green);color:var(--green);font-weight:700">
-            🎉 Xuất sắc! Bạn đã ghép đúng trọn bộ 8 cụm Collocation Bài 3! Bấm nút 🔊 ở từng cụm để đọc lại nhé.
+            🎉 Quá đỉnh! Bạn đã ghép đúng toàn bộ ${pairs.length} cặp của "${escHtml(curSet.title)}"! Thử chuyển sang mức tiếp theo nhé!
           </div>` : ""}
+
           <div class="match-grid mt-16">
             <div class="match-col">
               ${pairs.map(p => {
@@ -575,7 +678,7 @@
                 const sel = state.matchLeftSel === p.id;
                 return `<button id="ml-${p.id}" class="match-tile ${m ? "matched" : sel ? "selected" : ""}"
                         onclick="pickMatch('L', ${p.id})">
-                  ${m ? "✅ " : ""}${escHtml(p.left)}
+                  ${m ? "✅ " : ""}<span style="font-size:18px">${escHtml(p.left)}</span>
                 </button>`;
               }).join("")}
             </div>
@@ -585,8 +688,7 @@
                 const sel = state.matchRightSel === p.id;
                 return `<button id="mr-${p.id}" class="match-tile ${m ? "matched" : sel ? "selected" : ""}"
                         onclick="pickMatch('R', ${p.id})">
-                  ${m ? "✅ " : ""}${escHtml(p.right)}
-                  ${m ? `<span style="display:block;font-size:12px;font-weight:500;color:var(--muted)">${escHtml(p.vi)}</span>` : ""}
+                  ${m ? "✅ " : ""}<span style="font-size:16px">${escHtml(p.right)}</span>
                 </button>`;
               }).join("")}
             </div>
@@ -596,12 +698,15 @@
     } else if (state.gameTab === "nuance") {
       inner = `
         <div class="card">
-          <h3 style="color:var(--navy-dark)">🎯 Săn bẫy Ngữ nghĩa &amp; Phân biệt từ gần nghĩa (Trình độ HSK 4)</h3>
-          <p class="muted" style="font-size:13.5px">8 câu bẫy hay gặp nhất của sinh viên Việt Nam (充满 vs 摆满, 如今 vs 今后, 热爱 vs 喜欢, 地 vs 的...). Câu làm sai tự động lưu vào <strong>Sổ lỗi sai</strong>!</p>
+          <h3 style="color:var(--navy-dark)">🎯 Thử thách tổng hợp kiến thức Bài 3 (10 câu đa dạng 4 thể loại)</h3>
+          <p class="muted" style="font-size:13.5px">Bám sát 100% từ vựng &amp; ngữ pháp đã học (Bài 1–3): <strong>Dịch Việt → Trung · Đục lỗ điền từ · Tìm câu sửa đúng · Phân biệt từ</strong>. Câu sai tự động lưu vào Sổ lỗi sai!</p>
         </div>
         ${lesson.games.nuanceQuiz.map((q, qi) => `
           <div class="q-card" id="nq-${qi}">
-            <div class="q-title">Câu ${qi + 1}: ${escHtml(q.q)}</div>
+            <div class="q-title">
+              ${q.tag ? `<span class="q-tag-pill">${escHtml(q.tag)}</span>` : ""}
+              Câu ${qi + 1}: ${escHtml(q.q)}
+            </div>
             <div class="opt-grid">
               ${q.opts.map((o, oi) => `<button class="opt-btn" onclick="answerNuance(${qi}, ${oi}, this)">${String.fromCharCode(65 + oi)}. ${escHtml(o)}</button>`).join("")}
             </div>
@@ -675,21 +780,25 @@
     `;
   }
 
-  window.resetMatchGame = function () { initMatchGame(); renderApp(); };
+  window.resetMatchGame = function () { initMatchGame(state.matchSetIdx); renderApp(); };
   window.pickMatch = function (side, id) {
     if (state.matchSolved.has(id)) return;
     if (side === "L") state.matchLeftSel = id;
     else state.matchRightSel = id;
 
     if (state.matchLeftSel && state.matchRightSel) {
+      const pairs = getCurrentMatchSet().pairs;
       if (state.matchLeftSel === state.matchRightSel) {
-        const pair = getLesson().games.collocations.find(p => p.id === id);
+        const pair = pairs.find(p => p.id === id);
         state.matchSolved.add(id);
         state.matchLeftSel = null;
         state.matchRightSel = null;
-        if (pair) speakCN(pair.left + pair.right);
+        const allDone = state.matchSolved.size === pairs.length;
+        playSfx(allDone ? "win" : "correct");
+        if (pair && pair.speak) setTimeout(() => speakCN(pair.speak), 180);
         renderApp();
       } else {
+        playSfx("wrong");
         const lEl = document.getElementById(`ml-${state.matchLeftSel}`);
         const rEl = document.getElementById(`mr-${state.matchRightSel}`);
         if (lEl) lEl.classList.add("wrong");
@@ -698,7 +807,7 @@
           state.matchLeftSel = null;
           state.matchRightSel = null;
           renderApp();
-        }, 350);
+        }, 380);
       }
     } else {
       renderApp();
@@ -716,9 +825,10 @@
     });
     const exp = document.getElementById(`nq-exp-${qi}`);
     const ok = oi === q.ans;
+    playSfx(ok ? "correct" : "wrong");
     exp.classList.remove("hidden");
     exp.innerHTML = `<strong style="color:${ok ? "var(--green)" : "var(--red)"}">${ok ? "✅ Chính xác!" : "❌ Chưa đúng (đã lưu vào Sổ lỗi sai)!"}</strong> ${escHtml(q.explain)}`;
-    if (!ok) addMistake("Săn bẫy Ngữ nghĩa", q.q, q.opts[q.ans], q.explain);
+    if (!ok) addMistake("Thử thách Bài 3", q.q, q.opts[q.ans], q.explain);
   };
 
   window.sbAdd = function (si, ti) {
@@ -738,11 +848,13 @@
     const res = document.getElementById(`sb-res-${si}`);
     res.classList.remove("hidden");
     if (placed === sb.answer) {
+      playSfx("correct");
       res.style.background = "var(--green-soft)";
       res.style.borderColor = "var(--green)";
       res.innerHTML = `<strong class="text-green">✅ Tuyệt vời! Trật tự hoàn toàn chính xác:</strong> ${escHtml(sb.answer)}`;
-      speakCN(sb.answer);
+      setTimeout(() => speakCN(sb.answer), 180);
     } else {
+      playSfx("wrong");
       res.style.background = "var(--red-soft)";
       res.style.borderColor = "var(--red)";
       res.innerHTML = `<strong class="text-red">❌ Chưa khớp!</strong> Đáp án chuẩn: <strong>${escHtml(sb.answer)}</strong>`;
@@ -1188,6 +1300,7 @@
     const op = getLesson().sgkExercises.orderParagraphs[pi];
     const placed = state.ordPlaced[pi] || [];
     const ok = placed.join("-") === op.ans.join("-");
+    playSfx(ok ? "correct" : "wrong");
     const el = document.getElementById(`ord-res-${pi}`);
     el.classList.remove("hidden");
     el.style.background = ok ? "var(--green-soft)" : "var(--red-soft)";
@@ -1280,6 +1393,7 @@
     });
     const totalEl = document.getElementById("mt-total");
     if (score >= 8) {
+      playSfx("win");
       state.persisted.completedLessons[lesson.slug] = { score, total: lesson.miniTest.length };
       savePersisted();
       renderLessonStrip();
