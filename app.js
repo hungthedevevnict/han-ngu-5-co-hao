@@ -336,14 +336,29 @@
     const cat = window.HAN_NGU_5_CATALOG.find(c => c.slug === slug);
     if (!cat) return;
     if (!cat.ready) {
-      alert(`Bài ${cat.num}: ${cat.cn} (${cat.vi}) sẽ được tạo đồng loạt ngay sau khi bạn duyệt bản mẫu Bài 3 này nhé!`);
+      alert(`Bài ${cat.num}: ${cat.cn} (${cat.vi}) sẽ sớm được cập nhật theo lộ trình nhé!`);
       return;
     }
+    stopSpeak();
     state.lessonSlug = slug;
     state.activeTab = "vocab";
+    state.gameTab = "match";
+    state.sgkTab = "ex1";
+    state.vocabQuery = "";
+    state.fcIndex = 0;
+    state.fcFlipped = false;
+    state.matchSetIdx = 0;
+    state.matchRightOrder = [];
+    state.matchSolved = new Set();
+    state.matchLeftSel = null;
+    state.matchRightSel = null;
+    state.sbPlaced = {};
+    state.ordPlaced = {};
     renderLessonStrip();
     renderApp();
     window.location.hash = slug;
+    const area = document.getElementById("lesson-area");
+    if (area) area.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   window.setTab = function (tab) {
@@ -373,6 +388,15 @@
     ];
 
     const doneInfo = state.persisted.completedLessons[lesson.slug];
+    const catIdx = window.HAN_NGU_5_CATALOG.findIndex(c => c.slug === lesson.slug);
+    const nextCat = window.HAN_NGU_5_CATALOG[catIdx + 1];
+    const totalReadyWords = Object.values(window.HAN_NGU_5_LESSONS).reduce((acc, l) => acc + getAllWords(l).length, 0);
+    const statW = document.getElementById("stat-words");
+    if (statW) {
+      statW.textContent = totalReadyWords;
+      const lbl = statW.nextElementSibling;
+      if (lbl) lbl.textContent = `từ mới đã mở`;
+    }
 
     let tabHtml = "";
     if (state.activeTab === "vocab") tabHtml = renderVocabTab(lesson);
@@ -402,7 +426,7 @@
           <img src="${lesson.heroImage}" alt="${escHtml(lesson.cnTitle)}" />
           <div class="lesson-visual-actions">
             <button class="btn-outline" onclick="openCatalogModal()">☰ Tất cả 11 bài</button>
-            <button class="btn-navy" onclick="selectLesson('bai-4', false)">Bài 4: 理想 →</button>
+            ${nextCat ? `<button class="btn-navy" onclick="selectLesson('${nextCat.slug}', false)">Bài ${nextCat.num}: ${escHtml(nextCat.cn)} →</button>` : ""}
           </div>
         </div>
       </div>
@@ -636,7 +660,7 @@
   function renderGamesTab(lesson) {
     const gTabs = [
       { id: "match", label: "🎮 1. Ghép từ nhớ nghĩa (Có âm thanh)" },
-      { id: "nuance", label: "🎯 2. Thử thách đa dạng Bài 3 (10 câu)" },
+      { id: "nuance", label: `🎯 2. Thử thách đa dạng Bài ${lesson.num} (10 câu)` },
       { id: "builder", label: "🧩 3. Sắp xếp thành câu" },
       { id: "translate", label: "⚔️ 4. Đấu trường Dịch Việt → Trung" }
     ];
@@ -651,7 +675,7 @@
         <div class="card">
           <div class="flex-between">
             <div>
-              <h3 style="color:var(--navy-dark)">🎮 Trò chơi Ghép từ nhanh — Nhớ nghĩa từ mới Bài 3</h3>
+              <h3 style="color:var(--navy-dark)">🎮 Trò chơi Ghép từ nhanh — Nhớ nghĩa từ mới Bài ${lesson.num}</h3>
               <p class="muted" style="font-size:13.5px">Bấm 1 thẻ tiếng Trung (trái) rồi ghép với nghĩa/vế tương ứng (phải). Có âm thanh vui nhộn khi ghép Đúng / Sai và đọc phát âm chuẩn!</p>
             </div>
             <div style="display:flex;gap:8px;align-items:center">
@@ -698,8 +722,8 @@
     } else if (state.gameTab === "nuance") {
       inner = `
         <div class="card">
-          <h3 style="color:var(--navy-dark)">🎯 Thử thách tổng hợp kiến thức Bài 3 (10 câu đa dạng 4 thể loại)</h3>
-          <p class="muted" style="font-size:13.5px">Bám sát 100% từ vựng &amp; ngữ pháp đã học (Bài 1–3): <strong>Dịch Việt → Trung · Đục lỗ điền từ · Tìm câu sửa đúng · Phân biệt từ</strong>. Câu sai tự động lưu vào Sổ lỗi sai!</p>
+          <h3 style="color:var(--navy-dark)">🎯 Thử thách tổng hợp kiến thức Bài ${lesson.num} (10 câu đa dạng 4 thể loại)</h3>
+          <p class="muted" style="font-size:13.5px">Bám sát 100% từ vựng &amp; ngữ pháp đã học đến Bài ${lesson.num}: <strong>Dịch Việt → Trung · Đục lỗ điền từ · Tìm câu sửa đúng · Phân biệt từ</strong>. Câu sai tự động lưu vào Sổ lỗi sai!</p>
         </div>
         ${lesson.games.nuanceQuiz.map((q, qi) => `
           <div class="q-card" id="nq-${qi}">
@@ -915,14 +939,14 @@
         </video>
         <div class="video-caption-bar">
           <div>🎬 <strong>Video hội thoại AI Bài ${lesson.num}: ${escHtml(lesson.cnTitle)}</strong> — Lồng tiếng AI phân vai nam/nữ (小芳 &amp; 阿明) + Phụ đề 3 lớp</div>
-          <div>⏱ 2 phút 43 giây · HD 720p</div>
+          <div>🎬 HD 720p · MP4</div>
         </div>
       </div>
 
       <div class="card flex-between">
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="subtab-btn ${state.textMode === "dialogue" ? "active" : ""}" onclick="setTextMode('dialogue')">💬 Kịch bản đối thoại Video (12 câu)</button>
-          <button class="subtab-btn ${state.textMode === "original" ? "active" : ""}" onclick="setTextMode('original')">📖 Nguyên văn Bài đọc SGK (6 đoạn)</button>
+          <button class="subtab-btn ${state.textMode === "dialogue" ? "active" : ""}" onclick="setTextMode('dialogue')">💬 Kịch bản đối thoại Video (${lesson.dialogueLines.length} câu)</button>
+          <button class="subtab-btn ${state.textMode === "original" ? "active" : ""}" onclick="setTextMode('original')">📖 Nguyên văn Bài đọc (${lesson.textParagraphs.length} đoạn)</button>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn-outline" onclick="togglePinyin()">${state.showPinyin ? "👁 Ẩn Pinyin" : "👁 Hiện Pinyin"}</button>
@@ -932,7 +956,7 @@
 
       ${transcriptHtml}
 
-      <div class="sec-heading"><span class="sec-diamond"></span> 回答课文问题 · Trả lời câu hỏi bài đọc (SGK trang 30)</div>
+      <div class="sec-heading"><span class="sec-diamond"></span> 回答课文问题 · Trả lời câu hỏi bài đọc</div>
       ${lesson.textQuestions.map((q, qi) => `
         <div class="q-card">
           <div class="flex-between">
@@ -992,7 +1016,7 @@
         <div class="flex-between">
           <div>
             <h3 style="color:var(--purple)">✍️ ${escHtml(pt.title)}</h3>
-            <p class="muted" style="font-size:13.5px">Vận dụng đồng thời cả từ mới và 5 điểm ngữ pháp Bài 3 để dịch hoàn chỉnh 1 đoạn giới thiệu về Hà Nội.</p>
+            <p class="muted" style="font-size:13.5px">Vận dụng đồng thời cả từ mới và 5 điểm ngữ pháp Bài ${lesson.num} để dịch hoàn chỉnh đoạn văn mẫu.</p>
           </div>
           <button class="btn-navy" onclick="speakCN('${escJs(fullCn)}')">🔊 Nghe trọn đoạn mẫu</button>
         </div>
@@ -1030,7 +1054,7 @@
       { id: "ex6", label: "6. Nối đoạn" },
       { id: "ex7", label: "7. Sửa câu sai" },
       { id: "ex8", label: "8. Tình huống" },
-      { id: "ex9", label: "9. Đọc điền từ (一把雨伞)" }
+      { id: "ex9", label: `9. Đọc điền từ (${ex.clozeTitle.split(" ")[0]})` }
     ];
 
     let body = "";
@@ -1047,7 +1071,7 @@
               </div>
             `).join("")}
           </div>
-          <h3 class="mt-16" style="color:var(--navy-dark)">1. (2) 朗读 · Đọc thành tiếng 4 thành ngữ bốn mùa</h3>
+          <h3 class="mt-16" style="color:var(--navy-dark)">1. (2) 朗读 · Đọc thành tiếng 4 thành ngữ / câu hay</h3>
           <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin-top:12px">
             ${ex.phoneticsIdioms.map(id => `
               <div class="q-card" style="margin:0;cursor:pointer" onclick="speakCN('${escJs(id.cn)}')">
@@ -1062,7 +1086,7 @@
     } else if (state.sgkTab === "ex2") {
       body = `
         <div class="card">
-          <h3 style="color:var(--navy-dark)">2. 词语 · Luyện đọc liền nhiều âm tiết (32 cụm từ SGK trang 35)</h3>
+          <h3 style="color:var(--navy-dark)">2. 词语 · Luyện đọc liền nhiều âm tiết (32 cụm từ Bài ${lesson.num})</h3>
           <p class="muted" style="font-size:13px">Bấm vào từng cụm để nghe phát âm và đọc nhẩm theo cho trôi chảy.</p>
           <div class="mt-12" style="display:grid;gap:10px">
             ${ex.phrasesGroups.map((grp, gi) => `
@@ -1077,7 +1101,7 @@
     } else if (state.sgkTab === "ex3") {
       body = `
         <div class="card">
-          <h3 style="color:var(--navy-dark)">3. 选词填空 · Chọn từ thích hợp điền vào chỗ trống (SGK trang 35)</h3>
+          <h3 style="color:var(--navy-dark)">3. 选词填空 · Chọn từ thích hợp điền vào chỗ trống (Bài ${lesson.num})</h3>
           <div class="word-bank-bar mt-12">
             ${ex.fillWordBank.map(w => `<span class="wb-tag" onclick="speakCN('${escJs(w)}')">${escHtml(w)}</span>`).join("")}
           </div>
@@ -1102,7 +1126,7 @@
     } else if (state.sgkTab === "ex4") {
       body = `
         <div class="card">
-          <h3 style="color:var(--navy-dark)">4. 完成句子 · Hoàn thành câu (SGK trang 36)</h3>
+          <h3 style="color:var(--navy-dark)">4. 完成句子 · Hoàn thành câu (Bài ${lesson.num})</h3>
           <p class="muted" style="font-size:13px">Gõ câu trả lời của bạn vào ô trống, sau đó bấm <strong>Xem đáp án gợi ý</strong> để đối chiếu.</p>
         </div>
         ${ex.completeSentences.map((cs, i) => `
@@ -1120,7 +1144,7 @@
     } else if (state.sgkTab === "ex5") {
       body = `
         <div class="card">
-          <h3 style="color:var(--navy-dark)">5. 完成会话 · Hoàn thành bài hội thoại (SGK trang 36)</h3>
+          <h3 style="color:var(--navy-dark)">5. 完成会话 · Hoàn thành bài hội thoại (Bài ${lesson.num})</h3>
         </div>
         ${ex.completeDialogues.map((cd, i) => `
           <div class="q-card">
@@ -1140,7 +1164,7 @@
     } else if (state.sgkTab === "ex6") {
       body = `
         <div class="card">
-          <h3 style="color:var(--navy-dark)">6. 连句成段 · Liên kết câu thành đoạn văn (SGK trang 37)</h3>
+          <h3 style="color:var(--navy-dark)">6. 连句成段 · Liên kết câu thành đoạn văn (Bài ${lesson.num})</h3>
           <p class="muted" style="font-size:13px">Bấm lần lượt vào các câu A, B, C, D theo đúng thứ tự logic của đoạn văn.</p>
         </div>
         ${ex.orderParagraphs.map((op, pi) => {
@@ -1197,7 +1221,7 @@
     } else if (state.sgkTab === "ex8") {
       body = `
         <div class="card">
-          <h3 style="color:var(--navy-dark)">8. 情景表达 · Biểu đạt tình huống thực tế (SGK trang 38)</h3>
+          <h3 style="color:var(--navy-dark)">8. 情景表达 · Biểu đạt tình huống thực tế (Bài ${lesson.num})</h3>
           <h4 class="mt-12 text-royal">A. Những câu sau nói trong tình huống nào?</h4>
           ${ex.situationsA.map((s, i) => `
             <div class="q-card mt-8">
@@ -1230,7 +1254,7 @@
       body = `
         <div class="card">
           <div class="flex-between">
-            <h3 style="color:var(--navy-dark)">9. 综合填空 · Đọc hiểu điền từ: 《${escHtml(ex.clozeTitle)}》 (SGK trang 38)</h3>
+            <h3 style="color:var(--navy-dark)">9. 综合填空 · Đọc hiểu điền từ: 《${escHtml(ex.clozeTitle)}》</h3>
             <span class="badge-soon">Di chuột vào ô trống để xem gợi ý từ loại</span>
           </div>
           <div style="font-size:16.5px;line-height:2.15;margin-top:14px;color:var(--navy-dark);background:#FDFBF7;padding:18px;border-radius:12px;border:1px solid var(--border)">
@@ -1243,7 +1267,7 @@
             <span id="cloze-score" style="font-weight:800;color:var(--royal)"></span>
           </div>
           <div id="cloze-vi-box" class="explain-box hidden mt-12">
-            <strong>Dịch nghĩa 《一把雨伞》:</strong> ${escHtml(ex.clozeVi)}
+            <strong>Dịch nghĩa 《${escHtml(ex.clozeTitle)}》:</strong> ${escHtml(ex.clozeVi)}
           </div>
         </div>
       `;
@@ -1405,6 +1429,10 @@
 
   // ---- Init ----
   function init() {
+    const hash = (window.location.hash || "").replace("#", "");
+    if (hash && window.HAN_NGU_5_LESSONS[hash]) {
+      state.lessonSlug = hash;
+    }
     updateGlobalCounters();
     renderLessonStrip();
     renderApp();
