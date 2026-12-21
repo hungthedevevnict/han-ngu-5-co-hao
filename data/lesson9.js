@@ -538,7 +538,6 @@ window.HAN_NGU_5_LESSONS["bai-9"] = {
     ],
     clozeTitle: "寻找身边的幸福 (Tìm kiếm hạnh phúc quanh ta)",
     clozeParts: [
-      { text: "" },
       { blank: 1, accepted: ["到底"], hint: "phó từ truy hỏi: rốt cuộc" },
       { text: "什么是幸福？不同的人有不同的答案。我" },
       { blank: 2, accepted: ["曾经"], hint: "phó từ: đã từng" },

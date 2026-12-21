@@ -1200,7 +1200,7 @@
     } else if (state.sgkTab === "ex7") {
       body = `
         <div class="card">
-          <h3 style="color:var(--navy-dark)">7. 改错句 · Sửa câu sai (SGK trang 37)</h3>
+          <h3 style="color:var(--navy-dark)">7. 改错句 · Sửa câu sai (Bài ${lesson.num})</h3>
           <p class="muted" style="font-size:13px">Tự sửa lại câu sai vào ô bên dưới rồi đối chiếu đáp án và giải thích chi tiết.</p>
         </div>
         ${ex.errorCorrection.map((ec, i) => `
@@ -1248,7 +1248,7 @@
       `;
     } else if (state.sgkTab === "ex9") {
       const passageHtml = ex.clozeParts.map(part => {
-        if (part.text) return escHtml(part.text).replace(/\n\n/g, "<br><br>");
+        if (part.blank === undefined) return escHtml(part.text || "").replace(/\n\n/g, "<br><br>");
         return `<input id="cloze-${part.blank}" class="blank-input" placeholder="(${part.blank})" title="Gợi ý: ${escHtml(part.hint)}" />`;
       }).join("");
       body = `
